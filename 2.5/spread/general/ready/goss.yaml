@@ -1,0 +1,70 @@
+command:
+  id -u: {exit-status: 0, stdout: ["584792"]}
+  id -g: {exit-status: 0, stdout: ["584792"]}
+  # the service Pebble started, not only `docker exec`, runs as 584792 (/proc/<pid> is owned by the process uid)
+  pyroscope process uid:
+    exec: sh -c 'test "$(for p in /proc/[0-9]*; do [ "$(cat $p/comm 2>/dev/null)" = pyroscope ] && stat -c %u $p; done | sort -u)" = 584792'
+    exit-status: 0
+  # one per path the charm writes through Pebble (coordinated-workers) or the rock's service writes by default;
+  # touch+rm proves write access, not just mode bits
+  write /etc/worker:
+    exec: sh -c 'touch /etc/worker/.w && rm /etc/worker/.w'
+    exit-status: 0
+  write /etc/pyroscope:
+    exec: sh -c 'touch /etc/pyroscope/.w && rm /etc/pyroscope/.w'
+    exit-status: 0
+  write /usr/local/share/ca-certificates:
+    exec: sh -c 'touch /usr/local/share/ca-certificates/.w && rm /usr/local/share/ca-certificates/.w'
+    exit-status: 0
+  write /etc/ssl/certs:
+    exec: sh -c 'touch /etc/ssl/certs/.w && rm /etc/ssl/certs/.w'
+    exit-status: 0
+  write /pyroscope-data:
+    exec: sh -c 'touch /pyroscope-data/.w && rm /pyroscope-data/.w'
+    exit-status: 0
+  write /data:
+    exec: sh -c 'touch /data/.w && rm /data/.w'
+    exit-status: 0
+  # mirror what the charm does there: create and recursively remove subdirectories
+  # (Pebble make_dirs, remove_path recursive)
+  subdirs /etc/worker:
+    exec: sh -c 'mkdir -p /etc/worker/sub/dir && touch /etc/worker/sub/dir/f && rm -r /etc/worker/sub'
+    exit-status: 0
+  subdirs /pyroscope-data:
+    exec: sh -c 'mkdir -p /pyroscope-data/metastore/raft && touch /pyroscope-data/metastore/raft/f && rm -r /pyroscope-data/metastore'
+    exit-status: 0
+  # a pushed config replaces the one the rock ships
+  overwrite /etc/pyroscope/pyroscope.yaml:
+    exec: sh -c 'cp /etc/pyroscope/pyroscope.yaml /tmp/c && cat /tmp/c > /etc/pyroscope/pyroscope.yaml'
+    exit-status: 0
+  # the charm execs this after pushing the CA certificate
+  update-ca-certificates:
+    exec: sh -c 'update-ca-certificates --fresh'
+    exit-status: 0
+    # rehashing every CA can exceed goss' default 10s command timeout on a loaded runner
+    timeout: 60000
+  # the charm reads the workload version
+  pyroscope -version:
+    exec: /bin/pyroscope -version
+    exit-status: 0
+file:
+  /etc/worker: {exists: true, filetype: directory, owner: _daemon_, group: _daemon_, mode: "0750"}
+  /etc/pyroscope: {exists: true, filetype: directory, owner: _daemon_, group: _daemon_, mode: "0750"}
+  /usr/local/share/ca-certificates: {exists: true, filetype: directory, owner: _daemon_, group: _daemon_, mode: "0750"}
+  /etc/ssl/certs: {exists: true, filetype: directory, owner: _daemon_, group: _daemon_, mode: "0750"}
+  /pyroscope-data: {exists: true, filetype: directory, owner: _daemon_, group: _daemon_, mode: "0750"}
+  /data: {exists: true, filetype: directory, owner: _daemon_, group: _daemon_, mode: "0750"}
+  # binaries stay root-owned, proving the chown was scoped
+  /usr/bin/pyroscope: {exists: true, owner: root, group: root, mode: "0755"}
+  /usr/bin/profilecli: {exists: true, owner: root, group: root, mode: "0755"}
+# generic checks copied from the root goss.yaml; a single process entry covers both
+process:
+  pyroscope:
+    running: true
+http:
+  ready:
+    status: 200
+    url: http://localhost:4040/ready
+  metrics:
+    status: 200
+    url: http://localhost:4040/metrics
