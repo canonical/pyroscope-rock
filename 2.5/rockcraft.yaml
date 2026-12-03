@@ -1,0 +1,100 @@
+name: pyroscope
+summary: Pyroscope in a rock.
+description: "Pyroscope continuous profiling tool."
+version: "2.5.0"
+base: ubuntu@26.04
+license: AGPL-3.0
+run-user: _daemon_
+services:
+  pyroscope:
+    command: /bin/pyroscope --config.file=/etc/pyroscope/pyroscope.yaml
+    override: replace
+    startup: enabled
+platforms:
+  amd64:
+parts:
+  pyroscope:
+    plugin: go
+    source: https://github.com/grafana/pyroscope
+    source-type: git
+    source-tag: "v2.5.0"
+    source-depth: 1
+    source-submodules: []
+    build-snaps:
+      - go/1.26/candidate
+      - node/24/stable # ui/ requires node >=24; 26.04 apt only has node 22
+    build-environment:
+      - BUILD_IN_CONTAINER: "false"
+    build-packages:
+      - libsystemd-dev
+      - libpango1.0-dev
+      - libcairo2-dev
+    override-build: |
+      # ui/ builds with yarn 4 via corepack; the node snap's bin isn't on PATH by default.
+      export PATH="/snap/node/current/bin:${PATH}"
+      export COREPACK_ENABLE_DOWNLOAD_PROMPT=0
+      cd ui
+      corepack yarn install --immutable
+      corepack yarn build
+      cd ..
+      GIT_REVISION=`git rev-parse HEAD`
+      GIT_BRANCH=`git rev-parse --abbrev-ref HEAD`
+      BUILD_DATE=$(git log -1 --date=iso-strict --format=%cd)   # commit date => reproducible
+      VPREFIX=github.com/grafana/pyroscope/v2/pkg/util/build
+      GCFLAGS="all=-N -l"
+      LDFLAGS="-extldflags \"-static\" \
+        -X ${VPREFIX}.Version=${CRAFT_PROJECT_VERSION} \
+        -X ${VPREFIX}.Branch=${GIT_BRANCH} \
+        -X ${VPREFIX}.Revision=${GIT_REVISION} \
+        -X ${VPREFIX}.BuildDate=${BUILD_DATE}"
+      export GOAMD64=v2 CGO_ENABLED=0
+
+      go build -tags "netgo embedassets" -gcflags="${GCFLAGS}" -ldflags "${LDFLAGS}" -o $CRAFT_PART_INSTALL/bin/pyroscope ./cmd/pyroscope
+      go build -gcflags="${GCFLAGS}" -ldflags "${LDFLAGS}" -o $CRAFT_PART_INSTALL/bin/profilecli ./cmd/profilecli
+      mkdir -p ${CRAFT_PART_INSTALL}/etc/worker ${CRAFT_PART_INSTALL}/pyroscope-data ${CRAFT_PART_INSTALL}/data
+    stage:
+      - bin/pyroscope
+      - bin/profilecli
+      - etc/worker
+      - pyroscope-data
+      - data
+    permissions:
+      # etc/worker: config and TLS files pushed by the charm (coordinated-workers)
+      # pyroscope-data: mount point of the charm's storage (metastore raft, snapshots, data)
+      # data: default ./data of the rock's service (cwd is /)
+      - {path: etc/worker, owner: 584792, group: 584792, mode: "750"}
+      - {path: pyroscope-data, owner: 584792, group: 584792, mode: "750"}
+      - {path: data, owner: 584792, group: 584792, mode: "750"}
+  default-config:
+    plugin: dump
+    source: .
+    organize:
+      pyroscope.yaml: etc/pyroscope/pyroscope.yaml
+    stage:
+      - etc/pyroscope/pyroscope.yaml
+    permissions:
+      - {path: etc/pyroscope, owner: 584792, group: 584792, mode: "750"}
+      - {path: etc/pyroscope/*, owner: 584792, group: 584792}
+  ca-certs:
+    plugin: nil
+    overlay-packages: [ca-certificates]
+    build-environment:
+      - DAEMON_UID: "584792"
+      - DAEMON_GID: "584792"
+    overlay-script: |
+      # Shared non-root identity for snaps and rocks:
+      # https://discourse.ubuntu.com/t/unifying-user-identity-across-snaps-and-rocks/36469
+      # Paths the charm writes through Pebble (received CAs and update-ca-certificates)
+      for dir in etc/ssl/certs usr/local/share/ca-certificates; do
+        mkdir -p "${CRAFT_OVERLAY}/${dir}"
+        chown -R "${DAEMON_UID}:${DAEMON_GID}" "${CRAFT_OVERLAY}/${dir}"
+        chmod 750 "${CRAFT_OVERLAY}/${dir}"
+      done
+  # The security manifest is required when .deb packages are added to the ROCK
+  deb-security-manifest:
+    plugin: make
+    source: https://github.com/canonical/rocks-security-manifest
+    source-type: git
+    source-branch: main
+    after: [pyroscope, ca-certs]
+    override-prime: gen_manifest
