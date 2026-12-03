@@ -4,7 +4,7 @@ description: "Pyroscope continuous profiling tool."
 version: "2.5.0"
 base: ubuntu@26.04
 license: AGPL-3.0
-run_user: _daemon_
+run-user: _daemon_
 services:
   pyroscope:
     command: /bin/pyroscope --config.file=/etc/pyroscope/pyroscope.yaml
