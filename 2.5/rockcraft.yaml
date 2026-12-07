@@ -1,7 +1,7 @@
 name: pyroscope
 summary: Pyroscope in a rock.
 description: "Pyroscope continuous profiling tool."
-version: "2.5.0"
+version: "2.5.1"
 base: ubuntu@26.04
 license: AGPL-3.0
 run-user: _daemon_
@@ -17,7 +17,7 @@ parts:
     plugin: go
     source: https://github.com/grafana/pyroscope
     source-type: git
-    source-tag: "v2.5.0"
+    source-tag: "v2.5.1"
     source-depth: 1
     source-submodules: []
     build-snaps:
